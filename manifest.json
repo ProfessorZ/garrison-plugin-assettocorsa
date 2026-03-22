@@ -1,0 +1,8 @@
+{
+  "name": "garrison-plugin-assettocorsa",
+  "version": "1.0.0",
+  "game_type": "assettocorsa",
+  "display_name": "Assetto Corsa",
+  "author": "ProfessorZ",
+  "description": "Assetto Corsa dedicated server plugin for Garrison"
+}
