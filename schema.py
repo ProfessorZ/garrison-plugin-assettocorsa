@@ -48,3 +48,29 @@ class KickRequest(BaseModel):
 
 class BanRequest(BaseModel):
     car_id: int
+
+
+def get_commands():
+    from app.plugins.base import CommandDef, CommandParam
+    return [
+        CommandDef(name="status", description="Show server status and session info", category="SERVER"),
+        CommandDef(name="players", description="List connected players", category="PLAYER_MGMT"),
+        CommandDef(
+            name="kick",
+            description="Kick a player by car slot ID",
+            category="PLAYER_MGMT",
+            params=[CommandParam(name="car_id", type="integer", description="Car slot ID")],
+        ),
+        CommandDef(
+            name="ban",
+            description="Ban a player by car slot ID",
+            category="MODERATION",
+            params=[CommandParam(name="car_id", type="integer", description="Car slot ID")],
+        ),
+        CommandDef(
+            name="chat",
+            description="Broadcast a chat message",
+            category="SERVER",
+            params=[CommandParam(name="message", type="string", description="Message text")],
+        ),
+    ]

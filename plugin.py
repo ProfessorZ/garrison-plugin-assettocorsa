@@ -11,6 +11,7 @@ Admin endpoints require the ADMIN_PASSWORD query param.
 """
 
 import asyncio
+import json
 import logging
 from typing import Any, Optional
 
@@ -19,41 +20,99 @@ try:
 except ImportError:
     aiohttp = None  # type: ignore
 
-from schema import AssettoCorsaConfig, ServerDetails, PlayerInfo
+from app.plugins.base import GamePlugin, PlayerInfo, ServerStatus, CommandDef
 
 logger = logging.getLogger(__name__)
 
 
-class AssettoCorsaPlugin:
+class AssettoCorsaPlugin(GamePlugin):
     """Garrison plugin for Assetto Corsa dedicated server."""
 
-    game_type = "assettocorsa"
-    display_name = "Assetto Corsa"
+    custom_connection = True
 
-    def __init__(self, config: AssettoCorsaConfig):
-        self.config = config
-        self._base_url = f"http://{config.host}:{config.http_port}"
+    def __init__(self):
+        self._host: str = "127.0.0.1"
+        self._http_port: int = 8081
+        self._admin_password: str = ""
+        self._timeout: int = 10
+        self._base_url: str = f"http://{self._host}:{self._http_port}"
         self._session: Optional[Any] = None
 
+    @property
+    def game_type(self) -> str:
+        return "assettocorsa"
+
+    @property
+    def display_name(self) -> str:
+        return "Assetto Corsa"
+
+    async def parse_players(self, raw_response: str) -> list[PlayerInfo]:
+        """Parse /api/cars JSON response."""
+        try:
+            data = json.loads(raw_response) if isinstance(raw_response, str) else raw_response
+            if not data:
+                return []
+            players = []
+            for slot in data:
+                if not slot.get("IsConnected", False):
+                    continue
+                driver = slot.get("Driver", {})
+                players.append(PlayerInfo(
+                    name=driver.get("Name", "Unknown"),
+                    steam_id=driver.get("Guid", ""),
+                ))
+            return players
+        except Exception:
+            return []
+
+    async def get_status(self, send_command) -> ServerStatus:
+        """Return server status."""
+        data = await self._get("/api/details")
+        if data is None:
+            return ServerStatus(online=False)
+        return ServerStatus(
+            online=True,
+            player_count=data.get("clients", 0),
+            extra={
+                "name": data.get("name", ""),
+                "track": data.get("track", ""),
+                "maxclients": data.get("maxclients", 0),
+            },
+        )
+
+    def get_commands(self) -> list[CommandDef]:
+        from schema import get_commands
+        return get_commands()
+
     # ------------------------------------------------------------------
-    # Session management
+    # Connection
+    # ------------------------------------------------------------------
+
+    async def connect_custom(self, host: str, port: int, password: str) -> None:
+        self._host = host
+        self._http_port = port
+        self._admin_password = password
+        self._base_url = f"http://{host}:{port}"
+
+    async def disconnect_custom(self) -> None:
+        await self._close_session()
+
+    async def _close_session(self):
+        if self._session and not self._session.closed:
+            await self._session.close()
+        self._session = None
+
+    # ------------------------------------------------------------------
+    # HTTP helpers
     # ------------------------------------------------------------------
 
     async def _get_session(self) -> "aiohttp.ClientSession":
         if aiohttp is None:
             raise RuntimeError("aiohttp is required: pip install aiohttp")
         if self._session is None or self._session.closed:
-            timeout = aiohttp.ClientTimeout(total=self.config.timeout)
+            timeout = aiohttp.ClientTimeout(total=self._timeout)
             self._session = aiohttp.ClientSession(timeout=timeout)
         return self._session
-
-    async def close(self):
-        if self._session and not self._session.closed:
-            await self._session.close()
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
 
     async def _get(self, path: str, **params) -> Any:
         session = await self._get_session()
@@ -75,7 +134,7 @@ class AssettoCorsaPlugin:
     async def _post(self, path: str, body: dict, **params) -> Any:
         session = await self._get_session()
         url = f"{self._base_url}{path}"
-        params.setdefault("pwd", self.config.admin_password)
+        params.setdefault("pwd", self._admin_password)
         try:
             async with session.post(url, json=body, params=params) as resp:
                 resp.raise_for_status()
@@ -91,134 +150,18 @@ class AssettoCorsaPlugin:
             return None
 
     # ------------------------------------------------------------------
-    # Public API
+    # Player actions
     # ------------------------------------------------------------------
 
-    async def get_status(self) -> dict:
-        """Return server status dict, or offline indicator on failure."""
-        data = await self._get("/api/details")
-        if data is None:
-            return {"online": False, "error": "Server unreachable"}
-
-        return {
-            "online": True,
-            "name": data.get("name", ""),
-            "track": data.get("track", ""),
-            "cars": data.get("cars", []),
-            "clients": data.get("clients", 0),
-            "maxclients": data.get("maxclients", 0),
-            "session": data.get("session", 0),
-            "sessionlength": data.get("sessionlength", 0),
-            "timeofday": data.get("timeofday", 0),
-            "pickup": data.get("pickup", False),
-            "loop": data.get("loop", False),
-            "inverted": data.get("inverted", 0),
-        }
-
-    async def get_players(self) -> list[dict]:
-        """Return list of connected players (non-empty slots only)."""
+    async def get_players(self, send_command) -> list[PlayerInfo]:
         data = await self._get("/api/cars")
-        if data is None:
-            return []
+        raw = json.dumps(data) if data is not None else "null"
+        return await self.parse_players(raw)
 
-        players = []
-        for slot in data:
-            if not slot.get("IsConnected", False):
-                continue
-            driver = slot.get("Driver", {})
-            players.append(
-                {
-                    "car_id": slot.get("CarId", slot.get("Id", -1)),
-                    "driver_name": driver.get("Name", ""),
-                    "driver_guid": driver.get("Guid", ""),
-                    "car_model": slot.get("Model", ""),
-                    "car_skin": slot.get("Skin", ""),
-                    "is_connected": True,
-                }
-            )
-        return players
+    async def kick_player(self, send_command, player_id: str, reason: str = "") -> str:
+        result = await self._post("/api/kick", {"CarId": int(player_id)})
+        return str(result)
 
-    async def kick(self, car_id: int) -> dict:
-        """Kick a player by their car slot ID."""
-        result = await self._post("/api/kick", {"CarId": car_id})
-        if result is None:
-            return {"success": False, "error": "Server unreachable or request failed"}
-        return {"success": True, "result": result}
-
-    async def ban(self, car_id: int) -> dict:
-        """Ban a player by their car slot ID."""
-        result = await self._post("/api/ban", {"CarId": car_id})
-        if result is None:
-            return {"success": False, "error": "Server unreachable or request failed"}
-        return {"success": True, "result": result}
-
-    async def send_chat(self, message: str) -> dict:
-        """Broadcast a chat message to all players."""
-        result = await self._post("/api/chat", {"message": message})
-        if result is None:
-            return {"success": False, "error": "Server unreachable or not supported"}
-        return {"success": True, "result": result}
-
-    # ------------------------------------------------------------------
-    # Garrison base interface
-    # ------------------------------------------------------------------
-
-    async def execute(self, command: str, **kwargs) -> dict:
-        """
-        Generic command dispatcher for Garrison.
-
-        Supported commands:
-          status                      — get server status
-          players                     — list connected players
-          kick car_id=<int>           — kick player
-          ban  car_id=<int>           — ban player
-          chat message=<str>          — broadcast chat
-        """
-        cmd = command.strip().lower()
-
-        if cmd == "status":
-            return await self.get_status()
-        elif cmd == "players":
-            return {"players": await self.get_players()}
-        elif cmd == "kick":
-            car_id = kwargs.get("car_id")
-            if car_id is None:
-                return {"success": False, "error": "car_id required"}
-            return await self.kick(int(car_id))
-        elif cmd == "ban":
-            car_id = kwargs.get("car_id")
-            if car_id is None:
-                return {"success": False, "error": "car_id required"}
-            return await self.ban(int(car_id))
-        elif cmd == "chat":
-            message = kwargs.get("message", "")
-            return await self.send_chat(message)
-        else:
-            return {"success": False, "error": f"Unknown command: {command}"}
-
-
-# ---------------------------------------------------------------------------
-# Quick smoke test (python plugin.py)
-# ---------------------------------------------------------------------------
-
-if __name__ == "__main__":
-    import json
-    import sys
-
-    logging.basicConfig(level=logging.INFO)
-
-    host = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
-    http_port = int(sys.argv[2]) if len(sys.argv) > 2 else 9601
-    admin_pass = sys.argv[3] if len(sys.argv) > 3 else "mypassword"
-
-    cfg = AssettoCorsaConfig(host=host, http_port=http_port, admin_password=admin_pass)
-    plugin = AssettoCorsaPlugin(cfg)
-
-    async def main():
-        status = await plugin.get_status()
-        print("STATUS:", json.dumps(status, indent=2))
-        players = await plugin.get_players()
-        print("PLAYERS:", json.dumps(players, indent=2))
-        await plugin.close()
-
-    asyncio.run(main())
+    async def ban_player(self, send_command, player_id: str, reason: str = "") -> str:
+        result = await self._post("/api/ban", {"CarId": int(player_id)})
+        return str(result)
