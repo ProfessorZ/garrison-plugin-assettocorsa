@@ -33,7 +33,7 @@ class ServerDetails(BaseModel):
     inverted: int
 
 
-class PlayerInfo(BaseModel):
+class PlayerSlot(BaseModel):
     car_id: int
     driver_name: str
     driver_guid: str
@@ -53,24 +53,43 @@ class BanRequest(BaseModel):
 def get_commands():
     from app.plugins.base import CommandDef, CommandParam
     return [
-        CommandDef(name="status", description="Show server status and session info", category="SERVER"),
-        CommandDef(name="players", description="List connected players", category="PLAYER_MGMT"),
+        CommandDef(
+            name="status",
+            description="Show server status, session info, and player count",
+            category="SERVER",
+        ),
+        CommandDef(
+            name="players",
+            description="List connected players with car info",
+            category="PLAYER_MGMT",
+        ),
         CommandDef(
             name="kick",
-            description="Kick a player by car slot ID",
+            description="Kick a player by name",
             category="PLAYER_MGMT",
-            params=[CommandParam(name="car_id", type="integer", description="Car slot ID")],
+            params=[
+                CommandParam(name="name", type="string", description="Player name"),
+                CommandParam(name="reason", type="string", required=False, description="Kick reason"),
+            ],
+            admin_only=True,
         ),
         CommandDef(
             name="ban",
-            description="Ban a player by car slot ID",
+            description="Ban a player by name",
             category="MODERATION",
-            params=[CommandParam(name="car_id", type="integer", description="Car slot ID")],
+            params=[
+                CommandParam(name="name", type="string", description="Player name"),
+                CommandParam(name="reason", type="string", required=False, description="Ban reason"),
+            ],
+            admin_only=True,
         ),
         CommandDef(
             name="chat",
-            description="Broadcast a chat message",
+            description="Broadcast a chat message to all players",
             category="SERVER",
-            params=[CommandParam(name="message", type="string", description="Message text")],
+            params=[
+                CommandParam(name="message", type="string", description="Message text"),
+            ],
+            admin_only=True,
         ),
     ]
