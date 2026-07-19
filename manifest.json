@@ -1,8 +1,15 @@
 {
+  "id": "assettocorsa",
   "name": "garrison-plugin-assettocorsa",
   "version": "1.0.0",
-  "game_type": "assettocorsa",
   "display_name": "Assetto Corsa",
+  "description": "HTTP API plugin for Assetto Corsa dedicated servers",
   "author": "ProfessorZ",
-  "description": "Assetto Corsa dedicated server plugin for Garrison"
+  "repo": "https://github.com/ProfessorZ/garrison-plugin-assettocorsa",
+  "garrison_api": "1",
+  "default_ports": {
+    "game": 9600,
+    "rcon": 8081
+  },
+  "icon": "🏎"
 }
